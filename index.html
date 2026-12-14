@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <title>Svatý Ambrož – Společná hra</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #091022;
+            color: #f8fafc;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+        #game-box {
+            position: relative;
+            border: 3px solid #e5b84b;
+            border-radius: 12px;
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85);
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #0b1633 0%, #172a54 64%, #263342 64%, #182029 100%);
+            cursor: none;
+        }
+        #hud {
+            position: absolute;
+            top: 14px;
+            left: 18px;
+            right: 18px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 15px;
+            font-weight: 700;
+            text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+            pointer-events: none;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .pill {
+            background: rgba(9, 16, 34, 0.78);
+            border: 1px solid rgba(229, 184, 75, 0.45);
+            padding: 6px 12px;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+        #screen {
+            position: absolute;
+            inset: 0;
+            background: rgba(9, 16, 34, 0.94);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 20px 24px;
+            box-sizing: border-box;
+            z-index: 10;
+        }
+        h1 {
+            color: #f6d365;
+            margin: 0 0 8px;
+            font-size: 28px;
+        }
+        p {
+            max-width: 580px;
+            line-height: 1.45;
+            margin: 0 0 14px;
+            color: #e2e8f0;
+            font-size: 15px;
+        }
+        .form-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            margin-bottom: 14px;
+            flex-wrap: wrap;
+        }
+        .field {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 4px;
+        }
+        .field label {
+            font-size: 13px;
+            font-weight: 600;
+            color: #f6d365;
+        }
+        .field input {
+            padding: 8px 12px;
+            border-radius: 8px;
+            border: 1px solid rgba(229, 184, 75, 0.65);
+            background: rgba(15, 23, 42, 0.95);
+            color: #f8fafc;
+            font-size: 15px;
+            width: 185px;
+            outline: none;
+        }
+        .field input:focus {
+            border-color: #f6d365;
+        }
+        .help {
+            background: rgba(255, 255, 255, 0.07);
+            border-radius: 10px;
+            padding: 12px 16px;
+            margin-bottom: 14px;
+            font-size: 14px;
+            line-height: 1.55;
+            max-width: 560px;
+            text-align: left;
+        }
+        .leaderboard {
+            width: 100%;
+            max-width: 380px;
+            background: rgba(15, 23, 42, 0.88);
+            border: 1px solid rgba(229, 184, 75, 0.35);
+            border-radius: 10px;
+            padding: 10px 14px;
+            margin-bottom: 16px;
+            text-align: left;
+            font-size: 13px;
+        }
+        .leaderboard-title {
+            font-weight: 700;
+            color: #f6d365;
+            margin-bottom: 6px;
+        }
+        .leaderboard-list {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+        }
+        .leaderboard-list li {
+            display: flex;
+            justify-content: space-between;
+            padding: 3px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .leaderboard-list li:last-child {
+            border-bottom: none;
+        }
+        button {
+            background: #e5b84b;
+            color: #091022;
+            border: none;
+            padding: 11px 28px;
+            font-size: 18px;
+            font-weight: 700;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: transform 0.12s ease, background 0.2s ease;
+        }
+        button:hover {
+            background: #f6d365;
+            transform: scale(1.04);
+        }
+        #leave-btn {
+            position: fixed;
+            bottom: 14px;
+            right: 18px;
+            padding: 7px 14px;
+            font-size: 13px;
+            background: rgba(30, 41, 59, 0.9);
+            color: #f8fafc;
+            border: 1px solid rgba(229, 184, 75, 0.45);
+            z-index: 20;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+<div id="game-box">
+    <canvas id="canvas" width="800" height="500"></canvas>
+    <div id="hud">
+        <div class="pill">🎭 Role: <span id="hud-role">-</span></div>
+        <div class="pill">🍬 Body: <span id="hud-score">0</span></div>
+        <div class="pill">👥 Hráči: <span id="hud-count">0</span></div>
+        <div class="pill">🏠 Místnost: <span id="hud-room">PRAHA</span></div>
+    </div>
+    <div id="screen">
+        <h1>Svatý Ambrož – Společná hra</h1>
+        <p>Všichni běhají na Staroměstském náměstí! Role <strong>Svatý Ambrož</strong> a <strong>Dítě</strong> se přidělují náhodně. Pošli stejný kód místnosti dalším hráčům.</p>
+
+        <div class="form-row">
+            <div class="field">
+                <label for="player-name">Jméno hráče</label>
+                <input id="player-name" type="text" maxlength="18" placeholder="např. Tomáš">
+            </div>
+            <div class="field">
+                <label for="room-code">Kód místnosti</label>
+                <input id="room-code" type="text" maxlength="14" value="PRAHA">
+            </div>
+        </div>
+
+        <div class="help">
+            <strong>Kurzor myši:</strong> běh postavy po náměstí<br>
+            <strong>Svatý Ambrož:</strong> kliknutím hází sladkosti (<em>lákadlo</em>), klávesou <strong>E</strong> šlehá koštětem (<em>očista</em>) a bere dítěti <strong>1 bod</strong><br>
+            <strong>Dítě:</strong> sbírá sladkosti (<strong>+1 bod</strong>) a uhýbá koštěti
+        </div>
+
+        <div class="leaderboard">
+            <div class="leaderboard-title">🏆 Společný žebříček</div>
+            <ul id="leaderboard-list" class="leaderboard-list">
+                <li><span>Načítání...</span><span>—</span></li>
+            </ul>
+        </div>
+
+        <button id="join-btn" type="button">Vstoupit do hry</button>
+    </div>
+</div>
+<button id="leave-btn" type="button">Zpět do menu</button>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {
+    getDatabase, ref, set, update, push, remove, onValue, onDisconnect, get
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+
+const firebaseConfig = {
+    apiKey: 'AIzaSyCn3fS81BOlqBe56ykOou89q7pFoENjRlw',
+    authDomain: 'svaty-ambroz.firebaseapp.com',
+    databaseURL: 'https://svaty-ambroz-default-rtdb.asia-southeast1.firebasedatabase.app',
+    projectId: 'svaty-ambroz',
+    storageBucket: 'svaty-ambroz.firebasestorage.app',
+    messagingSenderId: '536900584818',
+    appId: '1:536900584818:web:0ed7fa800f47d5c8a989eb'
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const hudRoleEl = document.getElementById('hud-role');
+const hudScoreEl = document.getElementById('hud-score');
+const hudCountEl = document.getElementById('hud-count');
+const hudRoomEl = document.getElementById('hud-room');
+const screenEl = document.getElementById('screen');
+const joinBtn = document.getElementById('join-btn');
+const leaveBtn = document.getElementById('leave-btn');
+const nameInput = document.getElementById('player-name');
+const roomInput = document.getElementById('room-code');
+const leaderboardListEl = document.getElementById('leaderboard-list');
+
+const NAME_KEY = 'ambroz_mp_name_v1';
+const ROOM_KEY = 'ambroz_mp_room_v1';
+const playerId = 'p_' + Math.random().toString(36).slice(2, 10);
+
+nameInput.value = localStorage.getItem(NAME_KEY) || '';
+roomInput.value = localStorage.getItem(ROOM_KEY) || 'PRAHA';
+
+let inGame = false;
+let roomCode = 'PRAHA';
+let players = {};
+let sweets = {};
+let popups = [];
+let unsubPlayers = null;
+let unsubSweets = null;
+let rafId = null;
+let syncTimer = null;
+
+const cursor = { x: 400, y: 415, active: false };
+const me = {
+    id: playerId,
+    name: 'Hráč',
+    role: 'kid',
+    x: 400,
+    y: 415,
+    dir: 1,
+    swing: 0,
+    cooldown: 0,
+    score: 0,
+    capColor: ['#ef476f', '#118ab2', '#8338ec', '#f77f00'][Math.floor(Math.random() * 4)]
+};
+
+const snow = Array.from({ length: 70 }, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    r: Math.random() * 2.4 + 1,
+    v: Math.random() * 1.1 + 0.5
+}));
+
+function sanitizeRoom(raw) {
+    return (raw || 'PRAHA').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 14) || 'PRAHA';
+}
+
+function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+}
+
+function addPopup(x, y, text, color = '#80ed99') {
+    popups.push({ x, y, text, color, life: 48 });
+}
+
+async function saveBestScore(name, score) {
+    if (!score || score <= 0) return;
+    try {
+        const boardRef = ref(db, 'leaderboard');
+        const snap = await get(boardRef);
+        const data = snap.exists() ? snap.val() : {};
+        const existingKey = Object.keys(data).find(k => data[k] && data[k].name === name);
+        if (existingKey) {
+            if (score > (data[existingKey].score || 0)) {
+                await update(ref(db, `leaderboard/${existingKey}`), { score, updatedAt: Date.now() });
+            }
+        } else {
+            await push(boardRef, { name, score, updatedAt: Date.now() });
+        }
+    } catch (_) {}
+}
+
+onValue(ref(db, 'leaderboard'), snap => {
+    const raw = snap.exists() ? Object.values(snap.val()) : [];
+    const top = raw
+        .filter(item => item && typeof item.score === 'number')
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 5);
+
+    if (!top.length) {
+        leaderboardListEl.innerHTML = '<li><span>Zatím žádné body</span><span>0</span></li>';
+        return;
+    }
+    leaderboardListEl.innerHTML = top
+        .map((item, idx) => `<li><span>${idx + 1}. ${escapeHtml(item.name || 'Hráč')}</span><strong>${item.score}</strong></li>`)
+        .join('');
+});
+
+window.addEventListener('keydown', e => {
+    if (!inGame || document.activeElement === nameInput || document.activeElement === roomInput) return;
+    if ((e.code === 'KeyE' || e.code === 'Space') && me.role === 'ambroz' && me.cooldown <= 0) {
+        e.preventDefault();
+        performAmbrozSlap();
+    }
+});
+
+canvas.addEventListener('mousemove', e => {
+    const rect = canvas.getBoundingClientRect();
+    cursor.x = Math.max(35, Math.min(canvas.width - 35, e.clientX - rect.left));
+    cursor.y = Math.max(355, Math.min(478, e.clientY - rect.top));
+    cursor.active = true;
+});
+
+canvas.addEventListener('mousedown', e => {
+    if (!inGame) return;
+    const rect = canvas.getBoundingClientRect();
+    const tx = Math.max(35, Math.min(canvas.width - 35, e.clientX - rect.left));
+    const ty = Math.max(415, Math.min(475, e.clientY - rect.top));
+
+    if (me.role === 'ambroz') {
+        throwSweetToRoom(tx, ty);
+    }
+});
+
+joinBtn.addEventListener('click', enterRoom);
+leaveBtn.addEventListener('click', leaveRoom);
+
+async function enterRoom() {
+    const cleanName = (nameInput.value || '').trim().slice(0, 18) || 'Hráč';
+    roomCode = sanitizeRoom(roomInput.value);
+    roomInput.value = roomCode;
+
+    localStorage.setItem(NAME_KEY, cleanName);
+    localStorage.setItem(ROOM_KEY, roomCode);
+
+    const playersRef = ref(db, `rooms/${roomCode}/players`);
+    const snap = await get(playersRef);
+    const existing = snap.exists() ? snap.val() : {};
+    const hasAmbroz = Object.values(existing).some(p => p && p.role === 'ambroz');
+    const noPlayers = Object.keys(existing).length === 0;
+
+    let assignedRole = 'kid';
+    if (noPlayers) {
+        assignedRole = 'ambroz';
+    } else if (!hasAmbroz) {
+        assignedRole = Math.random() < 0.75 ? 'ambroz' : 'kid';
+    } else {
+        assignedRole = Math.random() < 0.25 ? 'ambroz' : 'kid';
+    }
+
+    me.name = cleanName;
+    me.role = assignedRole;
+    me.x = 120 + Math.random() * 560;
+    me.y = 405 + Math.random() * 60;
+    me.score = 0;
+    me.swing = 0;
+    me.cooldown = 0;
+    cursor.x = me.x;
+    cursor.y = me.y;
+
+    const myRef = ref(db, `rooms/${roomCode}/players/${playerId}`);
+    await set(myRef, {
+        name: me.name,
+        role: me.role,
+        x: me.x,
+        y: me.y,
+        dir: me.dir,
+        swing: 0,
+        score: 0,
+        capColor: me.capColor,
+        updatedAt: Date.now()
+    });
+    await onDisconnect(myRef).remove();
+
+    if (unsubPlayers) unsubPlayers();
+    if (unsubSweets) unsubSweets();
+
+    unsubPlayers = onValue(playersRef, snapshot => {
+        players = snapshot.exists() ? snapshot.val() : {};
+        const list = Object.values(players);
+        hudCountEl.textContent = String(list.length);
+
+        const currentAmbrozExists = list.some(p => p && p.role === 'ambroz');
+        if (!currentAmbrozExists && list.length > 0 && me.role !== 'ambroz') {
+            const ids = Object.keys(players);
+            if (ids[Math.floor(Math.random() * ids.length)] === playerId) {
+                me.role = 'ambroz';
+                update(myRef, { role: 'ambroz' });
+            }
+        }
+
+        if (players[playerId]) {
+            me.role = players[playerId].role || me.role;
+            me.score = typeof players[playerId].score === 'number' ? players[playerId].score : me.score;
+        }
+        updateHud();
+    });
+
+    const sweetsRef = ref(db, `rooms/${roomCode}/sweets`);
+    unsubSweets = onValue(sweetsRef, snapshot => {
+        sweets = snapshot.exists() ? snapshot.val() : {};
+    });
+
+    hudRoomEl.textContent = roomCode;
+    updateHud();
+    screenEl.style.display = 'none';
+    leaveBtn.style.display = 'inline-block';
+    inGame = true;
+
+    clearInterval(syncTimer);
+    syncTimer = setInterval(() => {
+        if (!inGame) return;
+        update(myRef, {
+            x: Math.round(me.x),
+            y: Math.round(me.y),
+            dir: me.dir,
+            swing: me.swing > 0 ? 1 : 0,
+            role: me.role,
+            score: me.score,
+            updatedAt: Date.now()
+        }).catch(() => {});
+    }, 65);
+
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(loop);
+}
+
+async function leaveRoom() {
+    inGame = false;
+    clearInterval(syncTimer);
+    if (rafId) cancelAnimationFrame(rafId);
+    if (unsubPlayers) unsubPlayers();
+    if (unsubSweets) unsubSweets();
+
+    await saveBestScore(me.name, me.score);
+
+    if (roomCode) {
+        try {
+            await remove(ref(db, `rooms/${roomCode}/players/${playerId}`));
+        } catch (_) {}
+    }
+    leaveBtn.style.display = 'none';
+    screenEl.style.display = 'flex';
+}
+
+function updateHud() {
+    hudRoleEl.textContent = me.role === 'ambroz' ? 'Svatý Ambrož' : 'Dítě';
+    hudScoreEl.textContent = String(me.score);
+}
+
+async function throwSweetToRoom(targetX, groundY) {
+    const palette = ['#ff595e', '#ffca3a', '#8ac926', '#4cc9f0', '#f72585'];
+    const sweetsRef = ref(db, `rooms/${roomCode}/sweets`);
+    await push(sweetsRef, {
+        x: targetX,
+        y: groundY,
+        color: palette[Math.floor(Math.random() * palette.length)],
+        createdAt: Date.now()
+    });
+    if (Math.abs(targetX - me.x) > 4) {
+        me.dir = targetX >= me.x ? 1 : -1;
+    }
+}
+
+async function performAmbrozSlap() {
+    if (me.role !== 'ambroz') return;
+    me.swing = 14;
+    me.cooldown = 22;
+
+    const reachX = me.x + me.dir * 36;
+    for (const [otherId, p] of Object.entries(players)) {
+        if (otherId === playerId || !p || p.role === 'ambroz') continue;
+        const dist = Math.hypot((p.x || 0) - reachX, (p.y || 0) - me.y);
+        if (dist < 68) {
+            const victimScore = typeof p.score === 'number' ? p.score : 0;
+            if (victimScore > 0) {
+                const nextVictimScore = victimScore - 1;
+                me.score += 1;
+                updateHud();
+                saveBestScore(me.name, me.score);
+                await update(ref(db, `rooms/${roomCode}/players/${otherId}`), {
+                    score: nextVictimScore,
+                    knockedAt: Date.now()
+                });
+                await update(ref(db, `rooms/${roomCode}/players/${playerId}`), {
+                    score: me.score
+                });
+                addPopup(p.x, p.y - 42, 'Očista! -1 / +1', '#f6d365');
+            } else {
+                addPopup(p.x, p.y - 42, 'Očista!', '#80ed99');
+            }
+        }
+    }
+}
+
+function updateGame() {
+    const speed = me.role === 'ambroz' ? 6.0 : 5.4;
+    const dx = cursor.x - me.x;
+    const dy = cursor.y - me.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 3) {
+        const step = Math.min(speed, dist);
+        me.x += (dx / dist) * step;
+        me.y += (dy / dist) * step;
+        if (Math.abs(dx) > 2) me.dir = dx >= 0 ? 1 : -1;
+    }
+
+    if (me.swing > 0) me.swing--;
+    if (me.cooldown > 0) me.cooldown--;
+
+    if (me.role === 'kid') {
+        for (const [sweetId, s] of Object.entries(sweets)) {
+            if (!s) continue;
+            const d = Math.hypot((s.x || 0) - me.x, (s.y || 0) - me.y);
+            if (d < 24) {
+                delete sweets[sweetId];
+                me.score += 1;
+                updateHud();
+                saveBestScore(me.name, me.score);
+                addPopup(me.x, me.y - 38, '+1 🍬', '#80ed99');
+                remove(ref(db, `rooms/${roomCode}/sweets/${sweetId}`)).catch(() => {});
+                update(ref(db, `rooms/${roomCode}/players/${playerId}`), { score: me.score }).catch(() => {});
+            }
+        }
+    }
+
+    for (let i = popups.length - 1; i >= 0; i--) {
+        popups[i].y -= 1.0;
+        popups[i].life--;
+        if (popups[i].life <= 0) popups.splice(i, 1);
+    }
+
+    snow.forEach(fl => {
+        fl.y += fl.v;
+        if (fl.y > canvas.height) {
+            fl.y = 0;
+            fl.x = Math.random() * canvas.width;
+        }
+    });
+}
+
+function drawSquare() {
+    ctx.fillStyle = '#fff3b0';
+    ctx.beginPath();
+    ctx.arc(690, 68, 24, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0f182e';
+    ctx.fillRect(125, 180, 155, 140);
+    ctx.beginPath();
+    ctx.moveTo(125, 180);
+    ctx.lineTo(202, 112);
+    ctx.lineTo(280, 180);
+    ctx.fill();
+
+    ctx.fillRect(114, 122, 28, 198);
+    ctx.beginPath();
+    ctx.moveTo(108, 122);
+    ctx.lineTo(128, 32);
+    ctx.lineTo(148, 122);
+    ctx.fill();
+
+    ctx.fillRect(262, 122, 28, 198);
+    ctx.beginPath();
+    ctx.moveTo(256, 122);
+    ctx.lineTo(276, 32);
+    ctx.lineTo(296, 122);
+    ctx.fill();
+
+    const facades = [
+        { x: 0, w: 110, h: 105, c: '#27384d' },
+        { x: 295, w: 120, h: 98, c: '#30455e' },
+        { x: 415, w: 130, h: 116, c: '#1f2e40' },
+        { x: 545, w: 120, h: 94, c: '#27384d' },
+        { x: 665, w: 135, h: 112, c: '#1b2838' }
+    ];
+
+    facades.forEach(f => {
+        ctx.fillStyle = f.c;
+        ctx.fillRect(f.x, 320 - f.h, f.w, f.h);
+        ctx.beginPath();
+        ctx.moveTo(f.x, 320 - f.h);
+        ctx.lineTo(f.x + f.w / 2, 320 - f.h - 32);
+        ctx.lineTo(f.x + f.w, 320 - f.h);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffd166';
+        for (let wx = f.x + 14; wx < f.x + f.w - 18; wx += 28) {
+            for (let wy = 320 - f.h + 14; wy < 296; wy += 28) {
+                if ((wx + wy) % 3 !== 0) ctx.fillRect(wx, wy, 11, 15);
+            }
+        }
+    });
+
+    ctx.fillStyle = '#1b5e38';
+    for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(510 - (42 - i * 8), 318 - i * 24);
+        ctx.lineTo(510, 264 - i * 24);
+        ctx.lineTo(510 + (42 - i * 8), 318 - i * 24);
+        ctx.fill();
+    }
+    ctx.fillStyle = '#f6d365';
+    ctx.beginPath();
+    ctx.arc(510, 186, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 1.5;
+    for (let y = 335; y < 500; y += 22) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+    }
+}
+
+function drawPlayerEntity(p) {
+    if (!p) return;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    if (p.role === 'ambroz') {
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.moveTo(-17, -44);
+        ctx.lineTo(17, -44);
+        ctx.lineTo(23, 14);
+        ctx.lineTo(-23, 14);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(0, -54, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.moveTo(-15, -59);
+        ctx.lineTo(0, -94);
+        ctx.lineTo(15, -59);
+        ctx.closePath();
+        ctx.fill();
+
+        const dir = p.dir || 1;
+        ctx.save();
+        ctx.translate(dir * 12, -24);
+        const angle = p.swing > 0 ? dir * 1.55 : dir * 0.25;
+        ctx.rotate(angle);
+
+        ctx.strokeStyle = '#9c6644';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, 14);
+        ctx.lineTo(0, -46);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ddb848';
+        ctx.beginPath();
+        ctx.moveTo(-4, -46);
+        ctx.lineTo(-14, -70);
+        ctx.lineTo(14, -70);
+        ctx.lineTo(4, -46);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+    } else {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-9, -24, 18, 24);
+
+        ctx.fillStyle = '#fcd5ce';
+        ctx.beginPath();
+        ctx.arc(0, -31, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = p.capColor || '#ef476f';
+        ctx.beginPath();
+        ctx.arc(0, -33, 7.5, Math.PI, 0);
+        ctx.fill();
+    }
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${p.name || 'Hráč'} (${p.score || 0})`, 0, -78);
+    ctx.restore();
+}
+
+function drawCursorTarget() {
+    if (!inGame || !cursor.active) return;
+    ctx.save();
+    ctx.strokeStyle = me.role === 'ambroz' ? 'rgba(246, 211, 101, 0.8)' : 'rgba(128, 237, 153, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cursor.x, cursor.y, 10, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawSquare();
+
+    Object.values(sweets).forEach(s => {
+        if (!s) return;
+        ctx.fillStyle = s.color || '#ffca3a';
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(s.x - 5, s.y);
+        ctx.lineTo(s.x - 9, s.y - 4);
+        ctx.lineTo(s.x - 9, s.y + 4);
+        ctx.moveTo(s.x + 5, s.y);
+        ctx.lineTo(s.x + 9, s.y - 4);
+        ctx.lineTo(s.x + 9, s.y + 4);
+        ctx.fill();
+    });
+
+    const allEntities = { ...players, [playerId]: { ...me, swing: me.swing > 0 ? 1 : 0 } };
+    Object.values(allEntities).forEach(drawPlayerEntity);
+
+    drawCursorTarget();
+
+    popups.forEach(p => {
+        ctx.fillStyle = p.color;
+        ctx.font = 'bold 16px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.text, p.x, p.y);
+    });
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    snow.forEach(fl => {
+        ctx.beginPath();
+        ctx.arc(fl.x, fl.y, fl.r, 0, Math.PI * 2);
+        ctx.fill();
+    });
+}
+
+function loop() {
+    if (!inGame) return;
+    updateGame();
+    draw();
+    rafId = requestAnimationFrame(loop);
+}
+
+drawSquare();
+drawPlayerEntity(me);
+</script>
+</body>
+</html>
