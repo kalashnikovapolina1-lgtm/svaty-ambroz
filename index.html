@@ -226,7 +226,7 @@
     </div>
     <div id="screen">
         <h1>Svatý Ambrož – Společná hra</h1>
-        <p>Kolo trvá <strong>30 sekund</strong>. Role <strong>Svatý Ambrož</strong> a <strong>Dítě</strong> se přidělují náhodně. Pošli stejný kód místnosti dalším hráčům.</p>
+        <p>Kolo trvá <strong>30 sekund</strong>. Poměr je <strong>1 Svatý Ambrož na 5 hráčů</strong>. Pošli stejný kód místnosti dalším hráčům.</p>
 
         <div class="form-row">
             <div class="field">
@@ -283,6 +283,7 @@ const firebaseConfig = {
 };
 
 const ROUND_DURATION = 30;
+const KIDS_PER_AMBROZ = 5;
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
@@ -361,6 +362,41 @@ function addPopup(x, y, text, color = '#80ed99') {
     popups.push({ x, y, text, color, life: 48 });
 }
 
+function getTargetAmbrozCount(totalPlayers) {
+    if (totalPlayers <= 0) return 0;
+    return Math.max(1, Math.floor(totalPlayers / KIDS_PER_AMBROZ));
+}
+
+function shuffleArray(arr) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+}
+
+function computeRoleMap(rosterMap) {
+    const ids = Object.keys(rosterMap);
+    const targetAmbroz = getTargetAmbrozCount(ids.length);
+    const roleMap = {};
+    ids.forEach(id => { roleMap[id] = 'kid'; });
+
+    const existingAmbroz = ids.filter(id => rosterMap[id] && rosterMap[id].role === 'ambroz');
+    const selectedAmbroz = new Set(existingAmbroz.slice(0, targetAmbroz));
+
+    if (selectedAmbroz.size < targetAmbroz) {
+        const candidates = shuffleArray(ids.filter(id => !selectedAmbroz.has(id)));
+        for (const id of candidates) {
+            if (selectedAmbroz.size >= targetAmbroz) break;
+            selectedAmbroz.add(id);
+        }
+    }
+
+    selectedAmbroz.forEach(id => { roleMap[id] = 'ambroz'; });
+    return roleMap;
+}
+
 async function saveBestScore(name, score) {
     if (!score || score <= 0) return;
     try {
@@ -412,8 +448,9 @@ canvas.addEventListener('mousemove', e => {
 canvas.addEventListener('mousedown', e => {
     if (!inGame || roundEnded) return;
     const rect = canvas.getBoundingClientRect();
+    const minSweetY = Math.max(355, Math.min(478, Math.round(me.y)));
     const tx = Math.max(35, Math.min(canvas.width - 35, e.clientX - rect.left));
-    const ty = Math.max(415, Math.min(475, e.clientY - rect.top));
+    const ty = Math.max(minSweetY, Math.min(478, e.clientY - rect.top));
 
     if (me.role === 'ambroz') {
         throwSweetToRoom(tx, ty);
@@ -516,25 +553,14 @@ async function enterRoom(forceNewRound) {
     const playersRef = ref(db, `rooms/${roomCode}/players`);
     const snap = await get(playersRef);
     const existing = snap.exists() ? snap.val() : {};
-    const hasAmbroz = Object.values(existing).some(p => p && p.role === 'ambroz');
-    const noPlayers = Object.keys(existing).length === 0;
-
-    let assignedRole = 'kid';
-    if (noPlayers) {
-        assignedRole = 'ambroz';
-    } else if (!hasAmbroz) {
-        assignedRole = Math.random() < 0.75 ? 'ambroz' : 'kid';
-    } else {
-        assignedRole = Math.random() < 0.25 ? 'ambroz' : 'kid';
-    }
 
     me.name = cleanName;
-    me.role = assignedRole;
     me.x = 120 + Math.random() * 560;
     me.y = 405 + Math.random() * 60;
     me.score = 0;
     me.swing = 0;
     me.cooldown = 0;
+    me.role = 'kid';
     cursor.x = me.x;
     cursor.y = me.y;
 
@@ -551,6 +577,25 @@ async function enterRoom(forceNewRound) {
         updatedAt: Date.now()
     });
     await onDisconnect(myRef).remove();
+
+    const combinedRoster = {
+        ...existing,
+        [playerId]: {
+            ...(existing[playerId] || {}),
+            role: existing[playerId]?.role || 'kid'
+        }
+    };
+    const roleMap = computeRoleMap(combinedRoster);
+    me.role = roleMap[playerId] || 'kid';
+
+    const updates = {};
+    Object.keys(roleMap).forEach(id => {
+        if (existing[id] && existing[id].role !== roleMap[id]) {
+            updates[`${id}/role`] = roleMap[id];
+        }
+    });
+    updates[`${playerId}/role`] = me.role;
+    await update(playersRef, updates);
 
     if (unsubPlayers) unsubPlayers();
     if (unsubSweets) unsubSweets();
@@ -576,17 +621,30 @@ async function enterRoom(forceNewRound) {
         const list = Object.values(players);
         hudCountEl.textContent = String(list.length);
 
-        const currentAmbrozExists = list.some(p => p && p.role === 'ambroz');
-        if (!currentAmbrozExists && list.length > 0 && me.role !== 'ambroz') {
-            const ids = Object.keys(players);
-            if (ids[Math.floor(Math.random() * ids.length)] === playerId) {
-                me.role = 'ambroz';
-                update(myRef, { role: 'ambroz' });
-            }
-        }
+        const ids = Object.keys(players);
+        if (ids.length > 0 && players[playerId]) {
+            const targetAmbroz = getTargetAmbrozCount(ids.length);
+            const currentAmbrozIds = ids.filter(id => players[id] && players[id].role === 'ambroz');
 
-        if (players[playerId]) {
-            me.role = players[playerId].role || me.role;
+            if (currentAmbrozIds.length < targetAmbroz) {
+                const needed = targetAmbroz - currentAmbrozIds.length;
+                const nonAmbrozIds = ids.filter(id => players[id] && players[id].role !== 'ambroz');
+                const promoted = nonAmbrozIds.slice(0, needed);
+                if (promoted.includes(playerId)) {
+                    me.role = 'ambroz';
+                    update(myRef, { role: 'ambroz' }).catch(() => {});
+                }
+            } else if (currentAmbrozIds.length > targetAmbroz) {
+                const excess = currentAmbrozIds.length - targetAmbroz;
+                const demoted = currentAmbrozIds.slice(-excess);
+                if (demoted.includes(playerId)) {
+                    me.role = 'kid';
+                    update(myRef, { role: 'kid' }).catch(() => {});
+                }
+            } else {
+                me.role = players[playerId].role || me.role;
+            }
+
             me.score = typeof players[playerId].score === 'number' ? players[playerId].score : me.score;
         }
         updateHud();
