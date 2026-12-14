@@ -293,6 +293,7 @@
 </div>
 <button id="leave-btn" type="button">Zpět do menu</button>
 
+<div id="net-stats" style="position:fixed;bottom:8px;right:12px;color:#80ed99;background:#091022;padding:5px 9px;border-radius:8px;font:12px sans-serif;z-index:10">RTT: — | FPS: —</div>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
@@ -301,13 +302,13 @@ import {
 
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 const firebaseConfig = {
-    apiKey: 'AIzaSyCn3fS81BOlqBe56ykOou89q7pFoENjRlw',
-    authDomain: 'svaty-ambroz.firebaseapp.com',
-    databaseURL: 'https://svaty-ambroz-default-rtdb.asia-southeast1.firebasedatabase.app',
-    projectId: 'svaty-ambroz',
-    storageBucket: 'svaty-ambroz.firebasestorage.app',
-    messagingSenderId: '536900584818',
-    appId: '1:536900584818:web:0ed7fa800f47d5c8a989eb'
+  "apiKey": "AIzaSyBpNSsiD8BhSdrlm9BlL1ROzFyUBNp72U8",
+  "authDomain": "svaty-ambroz1.firebaseapp.com",
+  "databaseURL": "https://svaty-ambroz1-default-rtdb.europe-west1.firebasedatabase.app",
+  "projectId": "svaty-ambroz1",
+  "storageBucket": "svaty-ambroz1.firebasestorage.app",
+  "messagingSenderId": "351950651668",
+  "appId": "1:351950651668:web:fa8aa7806bd3c32767c201"
 };
 
 const LOBBY_DURATION = 15;
@@ -403,6 +404,8 @@ function addPopup(x, y, text, color = '#80ed99') {
     popups.push({ x, y, text, color, life: 48 });
 }
 
+const visualPositions = new Map();
+let frameDt=0, latency=null, fps=60;
 let offset=0, connected=false, state=null, positions={}, presence={}, subscriptions=[], busy=false, actionBusy=false, tickBusy=false, lastRound='', lastFrame=0, lastThrow=0, lastSync='', generation=0, savedRound='';
 const now=()=>Date.now()+offset;
 const root=()=>`rooms_v2/${roomCode}`;
@@ -425,12 +428,12 @@ authReady.catch(error);
 async function registerPresence(){const r=ref(db,root()+'/presence/'+playerId);await onDisconnect(r).remove();await set(r,true);}
 async function saveBestScore(s){if(!s||savedRound===s.id)return;const p=s.roster?.[playerId];if(!p)return;await tx(old=>old&&old.score>=p.score?undefined:{name:p.name,score:p.score,updatedAt:now()},ref(db,'leaderboard_v2/'+playerId));savedRound=s.id;}
 authReady.then(()=>onValue(ref(db,'leaderboard_v2'),snap=>{const top=Object.values(snap.val()||{}).sort((a,b)=>b.score-a.score).slice(0,5);leaderboardListEl.innerHTML=top.length?top.map((p,i)=>`<li><span>${i+1}. ${escapeHtml(p.name)}</span><strong>${Number(p.score)||0}</strong></li>`).join(''):'<li><span>Zatím žádné body</span><span>0</span></li>';},error)).catch(error);
-function getCombinedEntities(){if(!inGame)return {};const out={};for(const [id,p] of Object.entries(state?.roster||{})){if(!presence[id]&&id!==playerId)continue;const pos=positions[id];if(id===playerId)out[id]={...p,...me,score:p.score,role:p.role};else if(pos?.roundId===state.id)out[id]={...p,...pos};}return out;}
+function getCombinedEntities(){if(!inGame)return {};const out={};for(const [id,p] of Object.entries(state?.roster||{})){if(!presence[id]&&id!==playerId)continue;const pos=positions[id];if(id===playerId)out[id]={...p,...me,score:p.score,role:p.role};else if(pos?.roundId===state.id){let v=visualPositions.get(id);if(!v||v.roundId!==pos.roundId)v={x:pos.x,y:pos.y,roundId:pos.roundId};const a=1-Math.exp(-frameDt*14);v.x+=(pos.x-v.x)*a;v.y+=(pos.y-v.y)*a;visualPositions.set(id,v);out[id]={...p,...pos,x:v.x,y:v.y};}}return out;}
 function updateHud(){const t=totals(state),info=getCurrentPhaseInfo();hudRoleEl.textContent=info.phase==='lobby'?'Čekání':me.role==='ambroz'?'Svatý Ambrož':'Dítě';hudKidsScoreEl.textContent=t.kids;hudAmbrozScoreEl.textContent=t.ambroz;hudCountEl.textContent=Object.keys(state?.roster||{}).filter(id=>presence[id]).length;hudPhaseLabelEl.textContent=info.phase==='lobby'?'Nábor':'Čas';hudTimeEl.textContent=Math.ceil(info.remaining);lobbyBannerEl.style.display=inGame&&info.phase==='lobby'?'block':'none';lobbySecondsEl.textContent=Math.ceil(info.remaining);}
 function receive(s){if(!s)return;state=s;sweets=s.sweets||{};const p=s.roster?.[playerId];if(!p)return;if(lastRound!==s.id){lastRound=s.id;roundEnded=false;roundOverEl.style.display='none';me.swing=me.cooldown=0;lastSync='';popups=[];}if(p.score!==me.score&&s.phase==='playing')addPopup(me.x,me.y-38,(p.score>me.score?'+':'')+(p.score-me.score));me.score=p.score;me.role=p.role;if(s.phase==='finished'){roundEnded=true;const t=s.result||totals(s);roundSummaryEl.innerHTML=`🍬 Sladkosti dětí: <strong>${t.kids}</strong><br>🧹 Body Svatého Ambrože: <strong>${t.ambroz}</strong><br>🏅 Tvoje body v kole: <strong>${p.score}</strong>`;roundOverEl.style.display='flex';saveBestScore(s).catch(error);}updateHud();}
 async function enterRoom(replay=false){if(busy)return;busy=true;joinBtn.disabled=replayBtn.disabled=true;let registered=false;try{playerId=await authReady; if(!connected)throw Error('offline');const oldRoom=roomCode;roomCode=sanitizeRoom(roomInput.value);me.name=(nameInput.value.trim()||'Hráč').slice(0,18);localStorage.setItem(NAME_KEY,me.name);localStorage.setItem(ROOM_KEY,roomCode);roomInput.value=roomCode;const r=stateRef();await get(r);const live=(await get(ref(db,root()+'/presence'))).val()||{},id=push(r).key;const result=await tx(s=>{const t=now();if(s&&t<s.playEndAt&&s.phase!=='finished'){if(t>=s.lobbyEndAt||s.phase!=='lobby')return;s.roster={...s.roster,[playerId]:s.roster?.[playerId]||rosterEntry()};return s;}const roster={};for(const [pid,p] of Object.entries(s?.roster||{}))if(live[pid])roster[pid]={...p,score:0,role:'kid'};roster[playerId]=rosterEntry();return newRound(t,roster,id);},r);if(!result.committed){setStatus('Kolo už probíhá. Připojit se lze po jeho skončení.');return;}await registerPresence();registered=true;if(!inGame){generation++;me.x=120+Math.random()*560;me.y=405+Math.random()*60;cursor.x=me.x;cursor.y=me.y;inGame=true;subscriptions=[onValue(r,s=>receive(s.val()),error),onValue(ref(db,root()+'/positions'),s=>positions=s.val()||{},error),onValue(ref(db,root()+'/presence'),s=>presence=s.val()||{},error)];syncTimer=setInterval(networkTick,100);lastFrame=0;rafId=requestAnimationFrame(loop);}receive(result.snapshot.val());screenEl.style.display='none';leaveBtn.style.display='inline-block';hudRoomEl.textContent=roomCode;setStatus('');}catch(e){error(e);}finally{busy=false;joinBtn.disabled=replayBtn.disabled=false;}}
 async function leaveRoom(){if(busy)return;busy=true;inGame=false;generation++;clearInterval(syncTimer);cancelAnimationFrame(rafId);subscriptions.forEach(f=>f());subscriptions=[];const path=root();try{await remove(ref(db,path+'/presence/'+playerId));await remove(ref(db,path+'/positions/'+playerId));}catch(e){error(e);}finally{state=null;positions={};presence={};sweets={};roundEnded=false;lastRound='';lastSync='';roundOverEl.style.display='none';leaveBtn.style.display='none';lobbyBannerEl.style.display='none';screenEl.style.display='flex';busy=false;}}
-async function networkTick(){if(!inGame||!connected||tickBusy||!state)return;tickBusy=true;const g=generation,r=stateRef(),path=root(),rid=state.id;try{const t=now();if(state.phase!=='finished'&&t>=state.playEndAt){await tx(s=>s?.id===rid&&s.phase!=='finished'&&now()>=s.playEndAt?finish(s):undefined,r);}else if(state.phase==='lobby'&&t>=state.lobbyEndAt){const live=(await get(ref(db,path+'/presence'))).val()||{};await tx(s=>s?.id===rid&&s.phase==='lobby'&&now()>=s.lobbyEndAt&&now()<s.playEndAt?assign(s,live):undefined,r);}if(g!==generation||!inGame||state?.id!==rid||!state.roster?.[playerId]||state.phase==='finished')return;const pos={roundId:rid,x:Math.round(me.x),y:Math.round(me.y),dir:me.dir,swing:me.swing>0?1:0};const sig=JSON.stringify(pos);if(sig!==lastSync){await set(ref(db,path+'/positions/'+playerId),pos);lastSync=sig;}}catch(e){error(e);}finally{tickBusy=false;}}
+async function networkTick(){if(!inGame||!connected||tickBusy||!state)return;tickBusy=true;const g=generation,r=stateRef(),path=root(),rid=state.id;try{const t=now();if(state.phase!=='finished'&&t>=state.playEndAt){await tx(s=>s?.id===rid&&s.phase!=='finished'&&now()>=s.playEndAt?finish(s):undefined,r);}else if(state.phase==='lobby'&&t>=state.lobbyEndAt){const live=(await get(ref(db,path+'/presence'))).val()||{};await tx(s=>s?.id===rid&&s.phase==='lobby'&&now()>=s.lobbyEndAt&&now()<s.playEndAt?assign(s,live):undefined,r);}if(g!==generation||!inGame||state?.id!==rid||!state.roster?.[playerId]||state.phase==='finished')return;const pos={roundId:rid,x:Math.round(me.x),y:Math.round(me.y),dir:me.dir,swing:me.swing>0?1:0};const sig=JSON.stringify(pos);if(sig!==lastSync){const started=performance.now();await set(ref(db,path+'/positions/'+playerId),pos);const elapsed=performance.now()-started;latency=latency===null?elapsed:latency*0.8+elapsed*0.2;lastSync=sig;}}catch(e){error(e);}finally{tickBusy=false;}}
 async function gameAction(fn){if(actionBusy||!connected||!inGame||phase()!=='playing')return;actionBusy=true;const rid=state.id,r=stateRef(),id=playerId;try{await tx(s=>s?.id===rid&&active(s,id,now())?fn(s,id):undefined,r);}catch(e){error(e);}finally{actionBusy=false;}}
 function throwSweetToRoom(x,y){if(me.role!=='ambroz'||now()-lastThrow<150)return;lastThrow=now();const id=push(stateRef()).key;const color=['#ff595e','#ffca3a','#8ac926','#4cc9f0','#f72585'][Math.floor(Math.random()*5)];gameAction((s,p)=>{if(s.roster[p].role!=='ambroz'||Object.keys(s.sweets||{}).length>=200)return;s.sweets={...s.sweets,[id]:{x,y,color}};return s;});}
 function performAmbrozSlap(){if(me.role!=='ambroz'||me.cooldown>0||actionBusy)return;me.swing=233;me.cooldown=367;const x=me.x+me.dir*36,y=me.y,targets=Object.entries(positions).filter(([id,p])=>presence[id]&&p.roundId===state.id&&Math.hypot(p.x-x,p.y-y)<68).map(([id])=>id);gameAction((s,id)=>{if(s.roster[id].role!=='ambroz')return;for(const victim of targets){const p=s.roster[victim];if(p?.role==='kid'&&p.score>0){p.score--;s.roster[id].score++;}}return s;});}
@@ -649,8 +652,9 @@ function draw() {
 
 function loop(t) {
     if (!inGame) return;
-    const dt=lastFrame?Math.min((t-lastFrame)/1000,0.05):0; lastFrame=t;
+    const dt=lastFrame?Math.min((t-lastFrame)/1000,0.05):0; lastFrame=t; frameDt=dt; if(dt>0)fps=fps*0.95+0.05/dt;
     updateGame(dt);
+    document.getElementById("net-stats").textContent=`RTT: ${connected&&latency!==null?Math.round(latency)+" ms":"—"} | FPS: ${Math.round(fps)}`;
     draw();
     rafId = requestAnimationFrame(loop);
 }
