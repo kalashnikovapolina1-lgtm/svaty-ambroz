@@ -32,30 +32,30 @@
         }
         #hud {
             position: absolute;
-            top: 14px;
-            left: 18px;
-            right: 18px;
+            top: 12px;
+            left: 14px;
+            right: 14px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            font-size: 15px;
+            font-size: 13px;
             font-weight: 700;
             text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
             pointer-events: none;
-            gap: 8px;
+            gap: 6px;
             flex-wrap: wrap;
         }
         .pill {
-            background: rgba(9, 16, 34, 0.78);
+            background: rgba(9, 16, 34, 0.82);
             border: 1px solid rgba(229, 184, 75, 0.45);
-            padding: 6px 12px;
+            padding: 5px 10px;
             border-radius: 999px;
             white-space: nowrap;
         }
         #screen {
             position: absolute;
             inset: 0;
-            background: rgba(9, 16, 34, 0.94);
+            background: rgba(9, 16, 34, 0.95);
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -164,6 +164,41 @@
             background: #f6d365;
             transform: scale(1.04);
         }
+        #round-over {
+            position: absolute;
+            inset: 0;
+            background: rgba(9, 16, 34, 0.94);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 24px;
+            box-sizing: border-box;
+            z-index: 12;
+        }
+        .summary-box {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(229, 184, 75, 0.4);
+            border-radius: 12px;
+            padding: 16px 22px;
+            margin: 12px 0 20px;
+            font-size: 16px;
+            line-height: 1.7;
+        }
+        .btn-row {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        .secondary-btn {
+            background: rgba(30, 41, 59, 0.95);
+            color: #f8fafc;
+            border: 1px solid rgba(229, 184, 75, 0.5);
+            font-size: 15px;
+            padding: 10px 20px;
+        }
         #leave-btn {
             position: fixed;
             bottom: 14px;
@@ -183,13 +218,15 @@
     <canvas id="canvas" width="800" height="500"></canvas>
     <div id="hud">
         <div class="pill">🎭 Role: <span id="hud-role">-</span></div>
-        <div class="pill">🍬 Body: <span id="hud-score">0</span></div>
+        <div class="pill">🍬 Děti: <span id="hud-kids-score">0</span></div>
+        <div class="pill">🧹 Ambrož: <span id="hud-ambroz-score">0</span></div>
+        <div class="pill">⏳ Čas: <span id="hud-time">30</span>s</div>
         <div class="pill">👥 Hráči: <span id="hud-count">0</span></div>
         <div class="pill">🏠 Místnost: <span id="hud-room">PRAHA</span></div>
     </div>
     <div id="screen">
         <h1>Svatý Ambrož – Společná hra</h1>
-        <p>Všichni běhají na Staroměstském náměstí! Role <strong>Svatý Ambrož</strong> a <strong>Dítě</strong> se přidělují náhodně. Pošli stejný kód místnosti dalším hráčům.</p>
+        <p>Kolo trvá <strong>30 sekund</strong>. Role <strong>Svatý Ambrož</strong> a <strong>Dítě</strong> se přidělují náhodně. Pošli stejný kód místnosti dalším hráčům.</p>
 
         <div class="form-row">
             <div class="field">
@@ -217,6 +254,15 @@
 
         <button id="join-btn" type="button">Vstoupit do hry</button>
     </div>
+
+    <div id="round-over">
+        <h1>Kolo u konce!</h1>
+        <div class="summary-box" id="round-summary"></div>
+        <div class="btn-row">
+            <button id="replay-btn" type="button">Hrát znovu</button>
+            <button id="menu-from-end-btn" class="secondary-btn" type="button">Zpět do menu</button>
+        </div>
+    </div>
 </div>
 <button id="leave-btn" type="button">Zpět do menu</button>
 
@@ -236,18 +282,26 @@ const firebaseConfig = {
     appId: '1:536900584818:web:0ed7fa800f47d5c8a989eb'
 };
 
+const ROUND_DURATION = 30;
+
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 const hudRoleEl = document.getElementById('hud-role');
-const hudScoreEl = document.getElementById('hud-score');
+const hudKidsScoreEl = document.getElementById('hud-kids-score');
+const hudAmbrozScoreEl = document.getElementById('hud-ambroz-score');
+const hudTimeEl = document.getElementById('hud-time');
 const hudCountEl = document.getElementById('hud-count');
 const hudRoomEl = document.getElementById('hud-room');
 const screenEl = document.getElementById('screen');
+const roundOverEl = document.getElementById('round-over');
+const roundSummaryEl = document.getElementById('round-summary');
 const joinBtn = document.getElementById('join-btn');
 const leaveBtn = document.getElementById('leave-btn');
+const replayBtn = document.getElementById('replay-btn');
+const menuFromEndBtn = document.getElementById('menu-from-end-btn');
 const nameInput = document.getElementById('player-name');
 const roomInput = document.getElementById('room-code');
 const leaderboardListEl = document.getElementById('leaderboard-list');
@@ -260,12 +314,15 @@ nameInput.value = localStorage.getItem(NAME_KEY) || '';
 roomInput.value = localStorage.getItem(ROOM_KEY) || 'PRAHA';
 
 let inGame = false;
+let roundEnded = false;
 let roomCode = 'PRAHA';
+let roundEndAt = Date.now() + ROUND_DURATION * 1000;
 let players = {};
 let sweets = {};
 let popups = [];
 let unsubPlayers = null;
 let unsubSweets = null;
+let unsubRound = null;
 let rafId = null;
 let syncTimer = null;
 
@@ -338,7 +395,7 @@ onValue(ref(db, 'leaderboard'), snap => {
 });
 
 window.addEventListener('keydown', e => {
-    if (!inGame || document.activeElement === nameInput || document.activeElement === roomInput) return;
+    if (!inGame || roundEnded || document.activeElement === nameInput || document.activeElement === roomInput) return;
     if ((e.code === 'KeyE' || e.code === 'Space') && me.role === 'ambroz' && me.cooldown <= 0) {
         e.preventDefault();
         performAmbrozSlap();
@@ -353,7 +410,7 @@ canvas.addEventListener('mousemove', e => {
 });
 
 canvas.addEventListener('mousedown', e => {
-    if (!inGame) return;
+    if (!inGame || roundEnded) return;
     const rect = canvas.getBoundingClientRect();
     const tx = Math.max(35, Math.min(canvas.width - 35, e.clientX - rect.left));
     const ty = Math.max(415, Math.min(475, e.clientY - rect.top));
@@ -363,16 +420,98 @@ canvas.addEventListener('mousedown', e => {
     }
 });
 
-joinBtn.addEventListener('click', enterRoom);
+joinBtn.addEventListener('click', () => enterRoom(false));
+replayBtn.addEventListener('click', () => enterRoom(true));
 leaveBtn.addEventListener('click', leaveRoom);
+menuFromEndBtn.addEventListener('click', leaveRoom);
 
-async function enterRoom() {
+function getCombinedEntities() {
+    if (!inGame) return {};
+    return {
+        ...players,
+        [playerId]: {
+            ...players[playerId],
+            ...me,
+            swing: me.swing > 0 ? 1 : 0
+        }
+    };
+}
+
+function updateHud() {
+    hudRoleEl.textContent = me.role === 'ambroz' ? 'Svatý Ambrož' : 'Dítě';
+
+    const entities = Object.values(getCombinedEntities());
+    let kidsTotal = 0;
+    let ambrozTotal = 0;
+
+    entities.forEach(p => {
+        if (!p) return;
+        const pts = typeof p.score === 'number' ? p.score : 0;
+        if (p.role === 'ambroz') {
+            ambrozTotal += pts;
+        } else {
+            kidsTotal += pts;
+        }
+    });
+
+    hudKidsScoreEl.textContent = String(kidsTotal);
+    hudAmbrozScoreEl.textContent = String(ambrozTotal);
+
+    const remaining = Math.max(0, Math.ceil((roundEndAt - Date.now()) / 1000));
+    hudTimeEl.textContent = String(remaining);
+}
+
+async function finishRound() {
+    if (roundEnded) return;
+    roundEnded = true;
+    clearInterval(syncTimer);
+    await saveBestScore(me.name, me.score);
+
+    const entities = Object.values(getCombinedEntities());
+    let kidsTotal = 0;
+    let ambrozTotal = 0;
+    entities.forEach(p => {
+        if (!p) return;
+        const pts = typeof p.score === 'number' ? p.score : 0;
+        if (p.role === 'ambroz') ambrozTotal += pts;
+        else kidsTotal += pts;
+    });
+
+    roundSummaryEl.innerHTML =
+        `🍬 Sladkosti dětí: <strong>${kidsTotal}</strong><br>` +
+        `🧹 Body Svatého Ambrože: <strong>${ambrozTotal}</strong><br>` +
+        `🏅 Tvoje body v kole: <strong>${me.score}</strong>`;
+    roundOverEl.style.display = 'flex';
+    updateHud();
+}
+
+async function enterRoom(forceNewRound) {
     const cleanName = (nameInput.value || '').trim().slice(0, 18) || 'Hráč';
     roomCode = sanitizeRoom(roomInput.value);
     roomInput.value = roomCode;
 
     localStorage.setItem(NAME_KEY, cleanName);
     localStorage.setItem(ROOM_KEY, roomCode);
+
+    roundEnded = false;
+    roundOverEl.style.display = 'none';
+    popups = [];
+
+    const roundRef = ref(db, `rooms/${roomCode}/round`);
+    const roundSnap = await get(roundRef);
+    const currentRound = roundSnap.exists() ? roundSnap.val() : null;
+    const now = Date.now();
+
+    if (forceNewRound || !currentRound || !currentRound.endAt || currentRound.endAt <= now) {
+        roundEndAt = now + ROUND_DURATION * 1000;
+        await set(roundRef, {
+            startedAt: now,
+            endAt: roundEndAt,
+            duration: ROUND_DURATION
+        });
+    } else {
+        roundEndAt = currentRound.endAt;
+    }
 
     const playersRef = ref(db, `rooms/${roomCode}/players`);
     const snap = await get(playersRef);
@@ -415,6 +554,22 @@ async function enterRoom() {
 
     if (unsubPlayers) unsubPlayers();
     if (unsubSweets) unsubSweets();
+    if (unsubRound) unsubRound();
+
+    unsubRound = onValue(roundRef, rSnap => {
+        if (!rSnap.exists()) return;
+        const val = rSnap.val();
+        if (typeof val.endAt === 'number') {
+            roundEndAt = val.endAt;
+            if (roundEndAt > Date.now() && roundEnded) {
+                roundEnded = false;
+                roundOverEl.style.display = 'none';
+                me.score = 0;
+                update(myRef, { score: 0 }).catch(() => {});
+            }
+        }
+        updateHud();
+    });
 
     unsubPlayers = onValue(playersRef, snapshot => {
         players = snapshot.exists() ? snapshot.val() : {};
@@ -450,7 +605,7 @@ async function enterRoom() {
 
     clearInterval(syncTimer);
     syncTimer = setInterval(() => {
-        if (!inGame) return;
+        if (!inGame || roundEnded) return;
         update(myRef, {
             x: Math.round(me.x),
             y: Math.round(me.y),
@@ -468,10 +623,12 @@ async function enterRoom() {
 
 async function leaveRoom() {
     inGame = false;
+    roundEnded = false;
     clearInterval(syncTimer);
     if (rafId) cancelAnimationFrame(rafId);
     if (unsubPlayers) unsubPlayers();
     if (unsubSweets) unsubSweets();
+    if (unsubRound) unsubRound();
 
     await saveBestScore(me.name, me.score);
 
@@ -480,13 +637,9 @@ async function leaveRoom() {
             await remove(ref(db, `rooms/${roomCode}/players/${playerId}`));
         } catch (_) {}
     }
+    roundOverEl.style.display = 'none';
     leaveBtn.style.display = 'none';
     screenEl.style.display = 'flex';
-}
-
-function updateHud() {
-    hudRoleEl.textContent = me.role === 'ambroz' ? 'Svatý Ambrož' : 'Dítě';
-    hudScoreEl.textContent = String(me.score);
 }
 
 async function throwSweetToRoom(targetX, groundY) {
@@ -504,7 +657,7 @@ async function throwSweetToRoom(targetX, groundY) {
 }
 
 async function performAmbrozSlap() {
-    if (me.role !== 'ambroz') return;
+    if (me.role !== 'ambroz' || roundEnded) return;
     me.swing = 14;
     me.cooldown = 22;
 
@@ -535,6 +688,15 @@ async function performAmbrozSlap() {
 }
 
 function updateGame() {
+    if (roundEnded) return;
+
+    const remaining = Math.max(0, Math.ceil((roundEndAt - Date.now()) / 1000));
+    hudTimeEl.textContent = String(remaining);
+    if (remaining <= 0) {
+        finishRound();
+        return;
+    }
+
     const speed = me.role === 'ambroz' ? 6.0 : 5.4;
     const dx = cursor.x - me.x;
     const dy = cursor.y - me.y;
@@ -661,7 +823,11 @@ function drawPlayerEntity(p) {
     ctx.save();
     ctx.translate(p.x, p.y);
 
+    let labelY = -56;
+
     if (p.role === 'ambroz') {
+        labelY = -104;
+
         ctx.fillStyle = '#f8fafc';
         ctx.beginPath();
         ctx.moveTo(-17, -44);
@@ -721,15 +887,20 @@ function drawPlayerEntity(p) {
         ctx.fill();
     }
 
-    ctx.fillStyle = '#f8fafc';
+    const label = `${p.name || 'Hráč'} (${typeof p.score === 'number' ? p.score : 0})`;
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`${p.name || 'Hráč'} (${p.score || 0})`, 0, -78);
+    const textW = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(9, 16, 34, 0.72)';
+    ctx.fillRect(-textW / 2 - 5, labelY - 12, textW + 10, 16);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(label, 0, labelY);
     ctx.restore();
 }
 
 function drawCursorTarget() {
-    if (!inGame || !cursor.active) return;
+    if (!inGame || roundEnded || !cursor.active) return;
     ctx.save();
     ctx.strokeStyle = me.role === 'ambroz' ? 'rgba(246, 211, 101, 0.8)' : 'rgba(128, 237, 153, 0.75)';
     ctx.lineWidth = 2;
@@ -759,7 +930,7 @@ function draw() {
         ctx.fill();
     });
 
-    const allEntities = { ...players, [playerId]: { ...me, swing: me.swing > 0 ? 1 : 0 } };
+    const allEntities = getCombinedEntities();
     Object.values(allEntities).forEach(drawPlayerEntity);
 
     drawCursorTarget();
