@@ -296,9 +296,10 @@
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
-    getDatabase, ref, set, update, push, remove, onValue, onDisconnect, get
+    getDatabase, ref, set, update, push, remove, onValue, onDisconnect, get, runTransaction
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 const firebaseConfig = {
     apiKey: 'AIzaSyCn3fS81BOlqBe56ykOou89q7pFoENjRlw',
     authDomain: 'svaty-ambroz.firebaseapp.com',
@@ -341,7 +342,7 @@ const leaderboardListEl = document.getElementById('leaderboard-list');
 
 const NAME_KEY = 'ambroz_mp_name_v1';
 const ROOM_KEY = 'ambroz_mp_room_v1';
-const playerId = 'p_' + Math.random().toString(36).slice(2, 10);
+let playerId = '';
 
 nameInput.value = localStorage.getItem(NAME_KEY) || '';
 roomInput.value = localStorage.getItem(ROOM_KEY) || 'PRAHA';
@@ -402,502 +403,41 @@ function addPopup(x, y, text, color = '#80ed99') {
     popups.push({ x, y, text, color, life: 48 });
 }
 
-function getTargetAmbrozCount(totalPlayers) {
-    if (totalPlayers <= 0) return 0;
-    return Math.max(1, Math.floor(totalPlayers / PLAYERS_PER_AMBROZ));
-}
-
-function shuffleArray(arr) {
-    const copy = arr.slice();
-    for (let i = copy.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [copy[i], copy[j]] = [copy[j], copy[i]];
-    }
-    return copy;
-}
-
-function computeRoleMap(rosterMap) {
-    const ids = Object.keys(rosterMap);
-    const targetAmbroz = getTargetAmbrozCount(ids.length);
-    const roleMap = {};
-    ids.forEach(id => { roleMap[id] = 'kid'; });
-
-    const existingAmbroz = shuffleArray(ids.filter(id => rosterMap[id] && rosterMap[id].role === 'ambroz'));
-    const selectedAmbroz = new Set(existingAmbroz.slice(0, targetAmbroz));
-
-    if (selectedAmbroz.size < targetAmbroz) {
-        const candidates = shuffleArray(ids.filter(id => !selectedAmbroz.has(id)));
-        for (const id of candidates) {
-            if (selectedAmbroz.size >= targetAmbroz) break;
-            selectedAmbroz.add(id);
-        }
-    }
-
-    selectedAmbroz.forEach(id => { roleMap[id] = 'ambroz'; });
-    return roleMap;
-}
-
-function getCurrentPhaseInfo(now = Date.now()) {
-    if (now < roundState.lobbyEndAt) {
-        return {
-            phase: 'lobby',
-            remaining: Math.max(0, Math.ceil((roundState.lobbyEndAt - now) / 1000))
-        };
-    }
-    if (now < roundState.playEndAt) {
-        return {
-            phase: 'playing',
-            remaining: Math.max(0, Math.ceil((roundState.playEndAt - now) / 1000))
-        };
-    }
-    return {
-        phase: 'ended',
-        remaining: 0
-    };
-}
-
-async function saveBestScore(name, score) {
-    if (!score || score <= 0) return;
-    try {
-        const boardRef = ref(db, 'leaderboard');
-        const snap = await get(boardRef);
-        const data = snap.exists() ? snap.val() : {};
-        const existingKey = Object.keys(data).find(k => data[k] && data[k].name === name);
-        if (existingKey) {
-            if (score > (data[existingKey].score || 0)) {
-                await update(ref(db, `leaderboard/${existingKey}`), { score, updatedAt: Date.now() });
-            }
-        } else {
-            await push(boardRef, { name, score, updatedAt: Date.now() });
-        }
-    } catch (_) {}
-}
-
-onValue(ref(db, 'leaderboard'), snap => {
-    const raw = snap.exists() ? Object.values(snap.val()) : [];
-    const top = raw
-        .filter(item => item && typeof item.score === 'number')
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 5);
-
-    if (!top.length) {
-        leaderboardListEl.innerHTML = '<li><span>Zatím žádné body</span><span>0</span></li>';
-        return;
-    }
-    leaderboardListEl.innerHTML = top
-        .map((item, idx) => `<li><span>${idx + 1}. ${escapeHtml(item.name || 'Hráč')}</span><strong>${item.score}</strong></li>`)
-        .join('');
-});
-
-window.addEventListener('keydown', e => {
-    if (!inGame || roundEnded || document.activeElement === nameInput || document.activeElement === roomInput) return;
-    if (getCurrentPhaseInfo().phase !== 'playing') return;
-    if ((e.code === 'KeyE' || e.code === 'Space') && me.role === 'ambroz' && me.cooldown <= 0) {
-        e.preventDefault();
-        performAmbrozSlap();
-    }
-});
-
-canvas.addEventListener('mousemove', e => {
-    const rect = canvas.getBoundingClientRect();
-    cursor.x = Math.max(35, Math.min(canvas.width - 35, e.clientX - rect.left));
-    cursor.y = Math.max(355, Math.min(478, e.clientY - rect.top));
-    cursor.active = true;
-});
-
-canvas.addEventListener('mousedown', e => {
-    if (!inGame || roundEnded) return;
-    if (getCurrentPhaseInfo().phase !== 'playing') return;
-    const rect = canvas.getBoundingClientRect();
-    const minSweetY = Math.max(355, Math.min(478, Math.round(me.y)));
-    const tx = Math.max(35, Math.min(canvas.width - 35, e.clientX - rect.left));
-    const ty = Math.max(minSweetY, Math.min(478, e.clientY - rect.top));
-
-    if (me.role === 'ambroz') {
-        throwSweetToRoom(tx, ty);
-    }
-});
-
-joinBtn.addEventListener('click', () => enterRoom(false));
-replayBtn.addEventListener('click', () => enterRoom(true));
-leaveBtn.addEventListener('click', leaveRoom);
-menuFromEndBtn.addEventListener('click', leaveRoom);
-
-function getCombinedEntities() {
-    if (!inGame) return {};
-    return {
-        ...players,
-        [playerId]: {
-            ...players[playerId],
-            ...me,
-            swing: me.swing > 0 ? 1 : 0
-        }
-    };
-}
-
-function updateHud() {
-    hudRoleEl.textContent = me.role === 'ambroz' ? 'Svatý Ambrož' : 'Dítě';
-
-    const entities = Object.values(getCombinedEntities());
-    let kidsTotal = 0;
-    let ambrozTotal = 0;
-
-    entities.forEach(p => {
-        if (!p) return;
-        const pts = typeof p.score === 'number' ? p.score : 0;
-        if (p.role === 'ambroz') {
-            ambrozTotal += pts;
-        } else {
-            kidsTotal += pts;
-        }
-    });
-
-    hudKidsScoreEl.textContent = String(kidsTotal);
-    hudAmbrozScoreEl.textContent = String(ambrozTotal);
-
-    const info = getCurrentPhaseInfo();
-    if (info.phase === 'lobby') {
-        hudPhaseLabelEl.textContent = 'Nábor';
-        hudTimeEl.textContent = String(info.remaining);
-        if (inGame && !roundEnded) {
-            lobbyBannerEl.style.display = 'block';
-            lobbySecondsEl.textContent = String(info.remaining);
-        } else {
-            lobbyBannerEl.style.display = 'none';
-        }
-    } else if (info.phase === 'playing') {
-        hudPhaseLabelEl.textContent = 'Čas';
-        hudTimeEl.textContent = String(info.remaining);
-        lobbyBannerEl.style.display = 'none';
-    } else {
-        hudPhaseLabelEl.textContent = 'Čas';
-        hudTimeEl.textContent = '0';
-        lobbyBannerEl.style.display = 'none';
-    }
-}
-
-async function rebalanceLobbyRoles(playersRef, rosterMap) {
-    const ids = Object.keys(rosterMap);
-    if (!ids.length) return;
-    const roleMap = computeRoleMap(rosterMap);
-    const updates = {};
-    ids.forEach(id => {
-        if (rosterMap[id] && rosterMap[id].role !== roleMap[id]) {
-            updates[`${id}/role`] = roleMap[id];
-        }
-    });
-    if (Object.keys(updates).length > 0) {
-        await update(playersRef, updates).catch(() => {});
-    }
-}
-
-async function finishRound() {
-    if (roundEnded) return;
-    roundEnded = true;
-    lobbyBannerEl.style.display = 'none';
-    clearInterval(syncTimer);
-    await saveBestScore(me.name, me.score);
-
-    const entities = Object.values(getCombinedEntities());
-    let kidsTotal = 0;
-    let ambrozTotal = 0;
-    entities.forEach(p => {
-        if (!p) return;
-        const pts = typeof p.score === 'number' ? p.score : 0;
-        if (p.role === 'ambroz') ambrozTotal += pts;
-        else kidsTotal += pts;
-    });
-
-    roundSummaryEl.innerHTML =
-        `🍬 Sladkosti dětí: <strong>${kidsTotal}</strong><br>` +
-        `🧹 Body Svatého Ambrože: <strong>${ambrozTotal}</strong><br>` +
-        `🏅 Tvoje body v kole: <strong>${me.score}</strong>`;
-    roundOverEl.style.display = 'flex';
-    updateHud();
-}
-
-async function enterRoom(forceNewRound) {
-    const cleanName = (nameInput.value || '').trim().slice(0, 18) || 'Hráč';
-    roomCode = sanitizeRoom(roomInput.value);
-    roomInput.value = roomCode;
-
-    localStorage.setItem(NAME_KEY, cleanName);
-    localStorage.setItem(ROOM_KEY, roomCode);
-    setStatus('');
-
-    const roundRef = ref(db, `rooms/${roomCode}/round`);
-    const playersRef = ref(db, `rooms/${roomCode}/players`);
-    const [roundSnap, playersSnap] = await Promise.all([get(roundRef), get(playersRef)]);
-
-    const existingRound = roundSnap.exists() ? roundSnap.val() : null;
-    const existingPlayers = playersSnap.exists() ? playersSnap.val() : {};
-    const activePlayerCount = Object.keys(existingPlayers).length;
-    const now = Date.now();
-
-    const isExistingRoundActive =
-        !forceNewRound &&
-        existingRound &&
-        typeof existingRound.lobbyEndAt === 'number' &&
-        typeof existingRound.playEndAt === 'number' &&
-        now < existingRound.playEndAt;
-
-    if (isExistingRoundActive && now >= existingRound.lobbyEndAt && activePlayerCount > 0) {
-        const leftSec = Math.max(1, Math.ceil((existingRound.playEndAt - now) / 1000));
-        setStatus(`Kolo v místnosti ${roomCode} už probíhá (zbývá ${leftSec}s). Připojit se lze až po skončení kola nebo během 15s náboru.`);
-        return;
-    }
-
-    if (forceNewRound || !isExistingRoundActive || activePlayerCount === 0) {
-        const lobbyEndAt = now + LOBBY_DURATION * 1000;
-        const playEndAt = lobbyEndAt + ROUND_DURATION * 1000;
-        roundState = {
-            phase: 'lobby',
-            lobbyEndAt,
-            playEndAt
-        };
-        await set(roundRef, roundState);
-    } else {
-        roundState = {
-            phase: now < existingRound.lobbyEndAt ? 'lobby' : 'playing',
-            lobbyEndAt: existingRound.lobbyEndAt,
-            playEndAt: existingRound.playEndAt
-        };
-    }
-
-    roundEnded = false;
-    roundOverEl.style.display = 'none';
-    popups = [];
-
-    me.name = cleanName;
-    me.x = 120 + Math.random() * 560;
-    me.y = 405 + Math.random() * 60;
-    me.score = 0;
-    me.swing = 0;
-    me.cooldown = 0;
-    me.role = 'kid';
-    cursor.x = me.x;
-    cursor.y = me.y;
-
-    const myRef = ref(db, `rooms/${roomCode}/players/${playerId}`);
-    await set(myRef, {
-        name: me.name,
-        role: me.role,
-        x: me.x,
-        y: me.y,
-        dir: me.dir,
-        swing: 0,
-        score: 0,
-        capColor: me.capColor,
-        updatedAt: Date.now()
-    });
-    await onDisconnect(myRef).remove();
-
-    const latestSnap = await get(playersRef);
-    const latestRoster = latestSnap.exists() ? latestSnap.val() : {};
-    await rebalanceLobbyRoles(playersRef, latestRoster);
-
-    if (unsubPlayers) unsubPlayers();
-    if (unsubSweets) unsubSweets();
-    if (unsubRound) unsubRound();
-
-    unsubRound = onValue(roundRef, rSnap => {
-        if (!rSnap.exists()) return;
-        const val = rSnap.val();
-        if (typeof val.lobbyEndAt === 'number' && typeof val.playEndAt === 'number') {
-            roundState = {
-                phase: val.phase || 'lobby',
-                lobbyEndAt: val.lobbyEndAt,
-                playEndAt: val.playEndAt
-            };
-            if (Date.now() < roundState.playEndAt && roundEnded) {
-                roundEnded = false;
-                roundOverEl.style.display = 'none';
-                me.score = 0;
-                update(myRef, { score: 0 }).catch(() => {});
-            }
-        }
-        updateHud();
-    });
-
-    unsubPlayers = onValue(playersRef, snapshot => {
-        players = snapshot.exists() ? snapshot.val() : {};
-        const ids = Object.keys(players);
-        hudCountEl.textContent = String(ids.length);
-
-        const info = getCurrentPhaseInfo();
-        if (ids.length > 0 && info.phase === 'lobby') {
-            const targetAmbroz = getTargetAmbrozCount(ids.length);
-            const ambrozIds = ids.filter(id => players[id] && players[id].role === 'ambroz');
-            if (ambrozIds.length < targetAmbroz || ambrozIds.length > targetAmbroz) {
-                if (ids[0] === playerId) {
-                    rebalanceLobbyRoles(playersRef, players);
-                }
-            }
-        } else if (ids.length > 0 && info.phase === 'playing') {
-            const ambrozIds = ids.filter(id => players[id] && players[id].role === 'ambroz');
-            if (ambrozIds.length === 0 && ids[0] === playerId) {
-                update(ref(db, `rooms/${roomCode}/players/${playerId}`), { role: 'ambroz' }).catch(() => {});
-            }
-        }
-
-        if (players[playerId]) {
-            me.role = players[playerId].role || me.role;
-            me.score = typeof players[playerId].score === 'number' ? players[playerId].score : me.score;
-        }
-        updateHud();
-    });
-
-    const sweetsRef = ref(db, `rooms/${roomCode}/sweets`);
-    unsubSweets = onValue(sweetsRef, snapshot => {
-        sweets = snapshot.exists() ? snapshot.val() : {};
-    });
-
-    hudRoomEl.textContent = roomCode;
-    updateHud();
-    screenEl.style.display = 'none';
-    leaveBtn.style.display = 'inline-block';
-    inGame = true;
-
-    clearInterval(syncTimer);
-    syncTimer = setInterval(() => {
-        if (!inGame || roundEnded) return;
-        update(myRef, {
-            x: Math.round(me.x),
-            y: Math.round(me.y),
-            dir: me.dir,
-            swing: me.swing > 0 ? 1 : 0,
-            role: me.role,
-            score: me.score,
-            updatedAt: Date.now()
-        }).catch(() => {});
-    }, 65);
-
-    if (rafId) cancelAnimationFrame(rafId);
-    rafId = requestAnimationFrame(loop);
-}
-
-async function leaveRoom() {
-    inGame = false;
-    roundEnded = false;
-    lobbyBannerEl.style.display = 'none';
-    clearInterval(syncTimer);
-    if (rafId) cancelAnimationFrame(rafId);
-    if (unsubPlayers) unsubPlayers();
-    if (unsubSweets) unsubSweets();
-    if (unsubRound) unsubRound();
-
-    await saveBestScore(me.name, me.score);
-
-    if (roomCode) {
-        try {
-            await remove(ref(db, `rooms/${roomCode}/players/${playerId}`));
-        } catch (_) {}
-    }
-    roundOverEl.style.display = 'none';
-    leaveBtn.style.display = 'none';
-    screenEl.style.display = 'flex';
-}
-
-async function throwSweetToRoom(targetX, groundY) {
-    const palette = ['#ff595e', '#ffca3a', '#8ac926', '#4cc9f0', '#f72585'];
-    const sweetsRef = ref(db, `rooms/${roomCode}/sweets`);
-    await push(sweetsRef, {
-        x: targetX,
-        y: groundY,
-        color: palette[Math.floor(Math.random() * palette.length)],
-        createdAt: Date.now()
-    });
-    if (Math.abs(targetX - me.x) > 4) {
-        me.dir = targetX >= me.x ? 1 : -1;
-    }
-}
-
-async function performAmbrozSlap() {
-    if (me.role !== 'ambroz' || roundEnded) return;
-    me.swing = 14;
-    me.cooldown = 22;
-
-    const reachX = me.x + me.dir * 36;
-    for (const [otherId, p] of Object.entries(players)) {
-        if (otherId === playerId || !p || p.role === 'ambroz') continue;
-        const dist = Math.hypot((p.x || 0) - reachX, (p.y || 0) - me.y);
-        if (dist < 68) {
-            const victimScore = typeof p.score === 'number' ? p.score : 0;
-            if (victimScore > 0) {
-                const nextVictimScore = victimScore - 1;
-                me.score += 1;
-                updateHud();
-                saveBestScore(me.name, me.score);
-                await update(ref(db, `rooms/${roomCode}/players/${otherId}`), {
-                    score: nextVictimScore,
-                    knockedAt: Date.now()
-                });
-                await update(ref(db, `rooms/${roomCode}/players/${playerId}`), {
-                    score: me.score
-                });
-                addPopup(p.x, p.y - 42, 'Očista! -1 / +1', '#f6d365');
-            } else {
-                addPopup(p.x, p.y - 42, 'Očista!', '#80ed99');
-            }
-        }
-    }
-}
-
-function updateGame() {
-    if (roundEnded) return;
-
-    const info = getCurrentPhaseInfo();
-    updateHud();
-
-    if (info.phase === 'ended') {
-        finishRound();
-        return;
-    }
-
-    const speed = me.role === 'ambroz' ? 6.0 : 5.4;
-    const dx = cursor.x - me.x;
-    const dy = cursor.y - me.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist > 3) {
-        const step = Math.min(speed, dist);
-        me.x += (dx / dist) * step;
-        me.y += (dy / dist) * step;
-        if (Math.abs(dx) > 2) me.dir = dx >= 0 ? 1 : -1;
-    }
-
-    if (me.swing > 0) me.swing--;
-    if (me.cooldown > 0) me.cooldown--;
-
-    if (info.phase === 'playing' && me.role === 'kid') {
-        for (const [sweetId, s] of Object.entries(sweets)) {
-            if (!s) continue;
-            const d = Math.hypot((s.x || 0) - me.x, (s.y || 0) - me.y);
-            if (d < 24) {
-                delete sweets[sweetId];
-                me.score += 1;
-                updateHud();
-                saveBestScore(me.name, me.score);
-                addPopup(me.x, me.y - 38, '+1 🍬', '#80ed99');
-                remove(ref(db, `rooms/${roomCode}/sweets/${sweetId}`)).catch(() => {});
-                update(ref(db, `rooms/${roomCode}/players/${playerId}`), { score: me.score }).catch(() => {});
-            }
-        }
-    }
-
-    for (let i = popups.length - 1; i >= 0; i--) {
-        popups[i].y -= 1.0;
-        popups[i].life--;
-        if (popups[i].life <= 0) popups.splice(i, 1);
-    }
-
-    snow.forEach(fl => {
-        fl.y += fl.v;
-        if (fl.y > canvas.height) {
-            fl.y = 0;
-            fl.x = Math.random() * canvas.width;
-        }
-    });
-}
+let offset=0, connected=false, state=null, positions={}, presence={}, subscriptions=[], busy=false, actionBusy=false, tickBusy=false, lastRound='', lastFrame=0, lastThrow=0, lastSync='', generation=0, savedRound='';
+const now=()=>Date.now()+offset;
+const root=()=>`rooms_v2/${roomCode}`;
+const stateRef=()=>ref(db,root()+'/state');
+const phase=(s=state,t=now())=>!s?'lobby':s.phase==='finished'?'ended':t>=s.playEndAt?'ended':s.phase==='playing'?'playing':'lobby';
+const getCurrentPhaseInfo=()=>({phase:phase(),remaining:Math.max(0,Math.ceil(((phase()==='lobby'?state?.lobbyEndAt:state?.playEndAt)||now())-now())/1000)});
+// All score changes and round transitions share one atomic transaction.
+const tx=(fn,r=stateRef())=>runTransaction(r,fn,{applyLocally:false});
+const active=(s,id,t)=>s?.phase==='playing'&&t>=s.lobbyEndAt&&t<s.playEndAt&&s.roster?.[id];
+const rosterEntry=()=>({name:me.name,role:'kid',score:0,capColor:me.capColor});
+function newRound(t, roster,id){return {id,phase:'lobby',lobbyEndAt:t+15000,playEndAt:t+45000,roster};}
+function totals(s){let kids=0,ambroz=0;for(const p of Object.values(s?.roster||{})){if(p.role==='ambroz')ambroz+=p.score;else kids+=p.score;}return {kids,ambroz};}
+function finish(s){s.phase='finished';s.result=totals(s);delete s.sweets;return s;}
+function assign(s,live){const ids=Object.keys(s.roster||{}).filter(id=>live[id]).sort();if(!ids.length)return;const count=Math.max(1,Math.floor(ids.length/5));const ranked=ids.sort((a,b)=>{const hash=x=>Array.from(s.id+x).reduce((h,c)=>Math.imul(h^c.charCodeAt(0),16777619)>>>0,2166136261);return hash(a)-hash(b)||a.localeCompare(b);});s.roster=Object.fromEntries(ranked.map((id,i)=>[id,{...s.roster[id],role:i<count?'ambroz':'kid',score:0}]));s.phase='playing';return s;}
+function error(e){console.error(e);setStatus('Chyba připojení. Zkontrolujte Firebase a zkuste znovu.');}
+onValue(ref(db,'.info/serverTimeOffset'),s=>offset=Number(s.val())||0);
+onValue(ref(db,'.info/connected'),s=>{connected=s.val()===true;if(connected&&inGame){lastSync='';registerPresence().catch(error);}});
+const auth=getAuth(app); const authReady=signInAnonymously(auth).then(r=>r.user.uid);
+authReady.catch(error);
+async function registerPresence(){const r=ref(db,root()+'/presence/'+playerId);await onDisconnect(r).remove();await set(r,true);}
+async function saveBestScore(s){if(!s||savedRound===s.id)return;const p=s.roster?.[playerId];if(!p)return;await tx(old=>old&&old.score>=p.score?undefined:{name:p.name,score:p.score,updatedAt:now()},ref(db,'leaderboard_v2/'+playerId));savedRound=s.id;}
+authReady.then(()=>onValue(ref(db,'leaderboard_v2'),snap=>{const top=Object.values(snap.val()||{}).sort((a,b)=>b.score-a.score).slice(0,5);leaderboardListEl.innerHTML=top.length?top.map((p,i)=>`<li><span>${i+1}. ${escapeHtml(p.name)}</span><strong>${Number(p.score)||0}</strong></li>`).join(''):'<li><span>Zatím žádné body</span><span>0</span></li>';},error)).catch(error);
+function getCombinedEntities(){if(!inGame)return {};const out={};for(const [id,p] of Object.entries(state?.roster||{})){if(!presence[id]&&id!==playerId)continue;const pos=positions[id];if(id===playerId)out[id]={...p,...me,score:p.score,role:p.role};else if(pos?.roundId===state.id)out[id]={...p,...pos};}return out;}
+function updateHud(){const t=totals(state),info=getCurrentPhaseInfo();hudRoleEl.textContent=info.phase==='lobby'?'Čekání':me.role==='ambroz'?'Svatý Ambrož':'Dítě';hudKidsScoreEl.textContent=t.kids;hudAmbrozScoreEl.textContent=t.ambroz;hudCountEl.textContent=Object.keys(state?.roster||{}).filter(id=>presence[id]).length;hudPhaseLabelEl.textContent=info.phase==='lobby'?'Nábor':'Čas';hudTimeEl.textContent=Math.ceil(info.remaining);lobbyBannerEl.style.display=inGame&&info.phase==='lobby'?'block':'none';lobbySecondsEl.textContent=Math.ceil(info.remaining);}
+function receive(s){if(!s)return;state=s;sweets=s.sweets||{};const p=s.roster?.[playerId];if(!p)return;if(lastRound!==s.id){lastRound=s.id;roundEnded=false;roundOverEl.style.display='none';me.swing=me.cooldown=0;lastSync='';popups=[];}if(p.score!==me.score&&s.phase==='playing')addPopup(me.x,me.y-38,(p.score>me.score?'+':'')+(p.score-me.score));me.score=p.score;me.role=p.role;if(s.phase==='finished'){roundEnded=true;const t=s.result||totals(s);roundSummaryEl.innerHTML=`🍬 Sladkosti dětí: <strong>${t.kids}</strong><br>🧹 Body Svatého Ambrože: <strong>${t.ambroz}</strong><br>🏅 Tvoje body v kole: <strong>${p.score}</strong>`;roundOverEl.style.display='flex';saveBestScore(s).catch(error);}updateHud();}
+async function enterRoom(replay=false){if(busy)return;busy=true;joinBtn.disabled=replayBtn.disabled=true;let registered=false;try{playerId=await authReady; if(!connected)throw Error('offline');const oldRoom=roomCode;roomCode=sanitizeRoom(roomInput.value);me.name=(nameInput.value.trim()||'Hráč').slice(0,18);localStorage.setItem(NAME_KEY,me.name);localStorage.setItem(ROOM_KEY,roomCode);roomInput.value=roomCode;const r=stateRef();await get(r);const live=(await get(ref(db,root()+'/presence'))).val()||{},id=push(r).key;const result=await tx(s=>{const t=now();if(s&&t<s.playEndAt&&s.phase!=='finished'){if(t>=s.lobbyEndAt||s.phase!=='lobby')return;s.roster={...s.roster,[playerId]:s.roster?.[playerId]||rosterEntry()};return s;}const roster={};for(const [pid,p] of Object.entries(s?.roster||{}))if(live[pid])roster[pid]={...p,score:0,role:'kid'};roster[playerId]=rosterEntry();return newRound(t,roster,id);},r);if(!result.committed){setStatus('Kolo už probíhá. Připojit se lze po jeho skončení.');return;}await registerPresence();registered=true;if(!inGame){generation++;me.x=120+Math.random()*560;me.y=405+Math.random()*60;cursor.x=me.x;cursor.y=me.y;inGame=true;subscriptions=[onValue(r,s=>receive(s.val()),error),onValue(ref(db,root()+'/positions'),s=>positions=s.val()||{},error),onValue(ref(db,root()+'/presence'),s=>presence=s.val()||{},error)];syncTimer=setInterval(networkTick,100);lastFrame=0;rafId=requestAnimationFrame(loop);}receive(result.snapshot.val());screenEl.style.display='none';leaveBtn.style.display='inline-block';hudRoomEl.textContent=roomCode;setStatus('');}catch(e){error(e);}finally{busy=false;joinBtn.disabled=replayBtn.disabled=false;}}
+async function leaveRoom(){if(busy)return;busy=true;inGame=false;generation++;clearInterval(syncTimer);cancelAnimationFrame(rafId);subscriptions.forEach(f=>f());subscriptions=[];const path=root();try{await remove(ref(db,path+'/presence/'+playerId));await remove(ref(db,path+'/positions/'+playerId));}catch(e){error(e);}finally{state=null;positions={};presence={};sweets={};roundEnded=false;lastRound='';lastSync='';roundOverEl.style.display='none';leaveBtn.style.display='none';lobbyBannerEl.style.display='none';screenEl.style.display='flex';busy=false;}}
+async function networkTick(){if(!inGame||!connected||tickBusy||!state)return;tickBusy=true;const g=generation,r=stateRef(),path=root(),rid=state.id;try{const t=now();if(state.phase!=='finished'&&t>=state.playEndAt){await tx(s=>s?.id===rid&&s.phase!=='finished'&&now()>=s.playEndAt?finish(s):undefined,r);}else if(state.phase==='lobby'&&t>=state.lobbyEndAt){const live=(await get(ref(db,path+'/presence'))).val()||{};await tx(s=>s?.id===rid&&s.phase==='lobby'&&now()>=s.lobbyEndAt&&now()<s.playEndAt?assign(s,live):undefined,r);}if(g!==generation||!inGame||state?.id!==rid||!state.roster?.[playerId]||state.phase==='finished')return;const pos={roundId:rid,x:Math.round(me.x),y:Math.round(me.y),dir:me.dir,swing:me.swing>0?1:0};const sig=JSON.stringify(pos);if(sig!==lastSync){await set(ref(db,path+'/positions/'+playerId),pos);lastSync=sig;}}catch(e){error(e);}finally{tickBusy=false;}}
+async function gameAction(fn){if(actionBusy||!connected||!inGame||phase()!=='playing')return;actionBusy=true;const rid=state.id,r=stateRef(),id=playerId;try{await tx(s=>s?.id===rid&&active(s,id,now())?fn(s,id):undefined,r);}catch(e){error(e);}finally{actionBusy=false;}}
+function throwSweetToRoom(x,y){if(me.role!=='ambroz'||now()-lastThrow<150)return;lastThrow=now();const id=push(stateRef()).key;const color=['#ff595e','#ffca3a','#8ac926','#4cc9f0','#f72585'][Math.floor(Math.random()*5)];gameAction((s,p)=>{if(s.roster[p].role!=='ambroz'||Object.keys(s.sweets||{}).length>=200)return;s.sweets={...s.sweets,[id]:{x,y,color}};return s;});}
+function performAmbrozSlap(){if(me.role!=='ambroz'||me.cooldown>0||actionBusy)return;me.swing=233;me.cooldown=367;const x=me.x+me.dir*36,y=me.y,targets=Object.entries(positions).filter(([id,p])=>presence[id]&&p.roundId===state.id&&Math.hypot(p.x-x,p.y-y)<68).map(([id])=>id);gameAction((s,id)=>{if(s.roster[id].role!=='ambroz')return;for(const victim of targets){const p=s.roster[victim];if(p?.role==='kid'&&p.score>0){p.score--;s.roster[id].score++;}}return s;});}
+function collect(){const x=me.x,y=me.y;const ids=Object.keys(sweets).filter(id=>Math.hypot(sweets[id].x-x,sweets[id].y-y)<24);if(!ids.length)return;gameAction((s,id)=>{if(s.roster[id].role!=='kid')return;let n=0;for(const key of ids){const p=s.sweets?.[key];if(p&&Math.hypot(p.x-x,p.y-y)<24){delete s.sweets[key];n++;}}if(!n)return;s.roster[id].score+=n;return s;});}
+function updateGame(dt){updateHud();if(!roundEnded&&phase()!=='ended'){const dx=cursor.x-me.x,dy=cursor.y-me.y,d=Math.hypot(dx,dy);if(d>3){const step=Math.min(d,(me.role==='ambroz'?360:324)*dt);me.x+=dx/d*step;me.y+=dy/d*step;if(Math.abs(dx)>2)me.dir=dx>=0?1:-1;}me.swing=Math.max(0,me.swing-dt*1000);me.cooldown=Math.max(0,me.cooldown-dt*1000);if(phase()==='playing'&&me.role==='kid'&&!actionBusy)collect();}for(let i=popups.length-1;i>=0;i--){popups[i].y-=60*dt;popups[i].life-=60*dt;if(popups[i].life<=0)popups.splice(i,1);}for(const f of snow){f.y+=f.v*60*dt;if(f.y>canvas.height){f.y=0;f.x=Math.random()*canvas.width;}}}
+function mouse(e){const r=canvas.getBoundingClientRect();return {x:Math.max(35,Math.min(765,(e.clientX-r.left)*800/r.width)),y:Math.max(355,Math.min(478,(e.clientY-r.top)*500/r.height))};}
+canvas.addEventListener('mousemove',e=>Object.assign(cursor,mouse(e),{active:true}));canvas.addEventListener('mousedown',e=>{if(e.button!==0||!inGame||phase()!=='playing')return;const p=mouse(e);throwSweetToRoom(p.x,Math.max(p.y,Math.round(me.y)));});window.addEventListener('keydown',e=>{if(inGame&&phase()==='playing'&&['KeyE','Space'].includes(e.code)){e.preventDefault();performAmbrozSlap();}});joinBtn.onclick=()=>enterRoom();replayBtn.onclick=()=>enterRoom(true);leaveBtn.onclick=menuFromEndBtn.onclick=leaveRoom;
 
 function drawSquare() {
     ctx.fillStyle = '#fff3b0';
@@ -1107,9 +647,10 @@ function draw() {
     });
 }
 
-function loop() {
+function loop(t) {
     if (!inGame) return;
-    updateGame();
+    const dt=lastFrame?Math.min((t-lastFrame)/1000,0.05):0; lastFrame=t;
+    updateGame(dt);
     draw();
     rafId = requestAnimationFrame(loop);
 }
